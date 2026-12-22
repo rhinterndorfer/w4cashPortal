@@ -214,7 +214,7 @@ as
         APEX_JSON.WRITE('product.sort', TO_CHAR(l_catorder, 'FM0000000000'));
         APEX_JSON.WRITE('product.unit', NVL(l_unit, 'x'));
         APEX_JSON.WRITE('product.taxcategoryid', l_tax_category);
-        APEX_JSON.WRITE('product.com', NVL(l_iscom, 0) <> 0);
+        APEX_JSON.WRITE('product.com', case when NVL(l_iscom, 0) = 0 then 'false' else 'true' end);
         APEX_JSON.WRITE('Place', l_place_name);
         APEX_JSON.WRITE('product.categoryid', l_category);
         APEX_JSON.WRITE('product.name', l_product_name);
