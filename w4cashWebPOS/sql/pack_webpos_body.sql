@@ -113,60 +113,139 @@ as
         
     end;
     
-    function get_ticket_product(
-        p_place_id in varchar2,
-        p_product_id in varchar2,
-        p_amount number,
-        p_lockby in varchar2
-    )
-    return clob
-    is
-        l_clob clob;
-        l_varchar VARCHAR2(32767);
-    begin
-        DBMS_LOB.CREATETEMPORARY(l_clob, TRUE);
-        
-        select 
-                '{"m_sTicket": "-",'
-                || '"m_iLine":-1,'
-                || '"multiply":' || to_char(p_amount,'FM9999999990D009999999999', 'NLS_NUMERIC_CHARACTERS = ''.,''') || ','
-                || '"multiplyClone":0,"multiplyCloneValid":true,'
-                || '"price":' || to_char(p.pricesell,'FM9999999990D009999999999', 'NLS_NUMERIC_CHARACTERS = ''.,''') || ','
-                || '"tax":{'
-                || '"id":"'||t.id||'",'
-                || '"name":"'||t.name||'",'
-                || '"taxcategoryid":"'||t.category||'",'
-                || '"validfrom":"'||to_char(t.validfrom,'dd.mm.yyyy hh24:mi:ss')||'",'
-                || '"rate":' || to_char(t.rate,'FM90D09999', 'NLS_NUMERIC_CHARACTERS = ''.,''') || ','
-                || '"cascade":false'
-                || '},'
-                || '"attributes":{'
-                || '"product.sort":"'|| to_char(c.catorder,'FM0000000000') ||'",'
-                || '"product.unit":"'|| NVL(p.unit,'x')  ||'",'
-                || '"product.taxcategoryid":"'||t.category||'",'
-                || '"product.com":"'|| case when NVL(p.iscom,0) = 0 then 'false' else 'true' end ||'",'
-                || '"Place":"'|| (select name from places where id = p_place_id) ||'",'
-                || '"product.categoryid":"'|| p.category ||'",'
-                || '"product.name":"'|| p.name ||'",'
-                || '"ignoreNegativePrice":"'|| case when INSTR(UPPER(SYS.UTL_RAW.CAST_TO_VARCHAR2(p.attributes)),UPPER('<entry key="ignoreNegativePrice">True</entry>')) > 0 then 'true' else 'false' end ||'"'
-                || '},'
-                || '"productid":"'|| p.id ||'",'
-                || '"unit": "'|| NVL(p.unit,'x')  ||'"'
-                || '}'
-        into l_varchar
-        FROM products p
-            inner join
-                taxes t 
-                on p.taxcat = t.category
-            inner join
+    FUNCTION get_ticket_product(
+        p_place_id     IN VARCHAR2,
+        p_product_id   IN VARCHAR2,
+        p_product_code IN VARCHAR2,
+        p_amount       IN NUMBER,
+        p_lockby       IN VARCHAR2
+    ) RETURN CLOB
+    IS
+        l_clob               CLOB;
+        l_errm               VARCHAR2(32000);
+        l_error              VARCHAR2(32000);
+        l_tax_id             taxes.id%TYPE;
+        l_tax_name           taxes.name%TYPE;
+        l_tax_category       taxes.category%TYPE;
+        l_tax_validfrom      taxes.validfrom%TYPE;
+        l_tax_rate           taxes.rate%TYPE;
+        l_catorder           products_cat.catorder%TYPE;
+        l_unit               products.unit%TYPE;
+        l_iscom              products.iscom%TYPE;
+        l_category           products.category%TYPE;
+        l_product_name       products.name%TYPE;
+        l_product_id         products.id%TYPE;
+        l_pricesell          products.pricesell%TYPE;
+        l_place_name         places.name%TYPE;
+        l_ignore_negative    varchar2(16);
+        l_product_add        varchar2(256);
+    BEGIN
+        SELECT t.id,
+               t.name,
+               t.category,
+               t.validfrom,
+               t.rate,
+               NVL(c.catorder,0) catorder,
+               p.unit,
+               p.iscom,
+               p.category,
+               p.name,
+               p.id,
+               p.pricesell,
+               pl.name,
+               case when p.attributes is not null then LOWER(EXTRACTVALUE(XMLTYPE(REPLACE(SYS.UTL_RAW.CAST_TO_VARCHAR2(p.attributes),'<!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd">','')),'/properties/entry[@key="ignoreNegativePrice"]')) else 'false' end ignoreNegativePrice,
+               case when p.attributes is not null then LOWER(EXTRACTVALUE(XMLTYPE(REPLACE(SYS.UTL_RAW.CAST_TO_VARCHAR2(p.attributes),'<!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd">','')),'/properties/entry[@key="ProductAdd"]')) else null end ProductAdd
+          INTO l_tax_id,
+               l_tax_name,
+               l_tax_category,
+               l_tax_validfrom,
+               l_tax_rate,
+               l_catorder,
+               l_unit,
+               l_iscom,
+               l_category,
+               l_product_name,
+               l_product_id,
+               l_pricesell,
+               l_place_name,
+               l_ignore_negative,
+               l_product_add
+          FROM
+            products p
+            INNER JOIN 
+                taxes t
+                ON t.category = p.taxcat
+            LEFT JOIN 
                 products_cat c
-                on p.id = c.product
-        where 1=1
-            and p.id = p_product_id;
-                    
-        DBMS_LOB.WRITEAPPEND(l_clob, LENGTH(l_varchar), l_varchar);
-        return l_clob;
-    end;
+                ON c.product = p.id
+            INNER JOIN 
+                places pl
+                ON pl.id = p_place_id
+         WHERE 1=1
+            and (
+                p.id = p_product_id
+                or p.code = p_product_code
+            )
+            ;
+    
+        APEX_JSON.INITIALIZE_CLOB_OUTPUT;
+    
+        APEX_JSON.OPEN_OBJECT;
+        APEX_JSON.WRITE('m_sTicket', '-');
+        APEX_JSON.WRITE('m_iLine', -1);
+        APEX_JSON.WRITE('multiply', p_amount);
+        APEX_JSON.WRITE('multiplyClone', 0);
+        APEX_JSON.WRITE('multiplyCloneValid', TRUE);
+        APEX_JSON.WRITE('price', l_pricesell);
+    
+        APEX_JSON.OPEN_OBJECT('tax');
+        APEX_JSON.WRITE('id', l_tax_id);
+        APEX_JSON.WRITE('name', l_tax_name);
+        APEX_JSON.WRITE('taxcategoryid', l_tax_category);
+        APEX_JSON.WRITE(
+            'validfrom',
+            TO_CHAR(l_tax_validfrom, 'DD.MM.YYYY HH24:MI:SS')
+        );
+        APEX_JSON.WRITE('rate', l_tax_rate);
+        APEX_JSON.WRITE('cascade', FALSE);
+        APEX_JSON.CLOSE_OBJECT;
+    
+        APEX_JSON.OPEN_OBJECT('attributes');
+        APEX_JSON.WRITE('product.sort', TO_CHAR(l_catorder, 'FM0000000000'));
+        APEX_JSON.WRITE('product.unit', NVL(l_unit, 'x'));
+        APEX_JSON.WRITE('product.taxcategoryid', l_tax_category);
+        APEX_JSON.WRITE('product.com', NVL(l_iscom, 0) <> 0);
+        APEX_JSON.WRITE('Place', l_place_name);
+        APEX_JSON.WRITE('product.categoryid', l_category);
+        APEX_JSON.WRITE('product.name', l_product_name);
+        APEX_JSON.WRITE('ignoreNegativePrice', l_ignore_negative);
+        APEX_JSON.WRITE('ProductAdd', l_product_add);
+        APEX_JSON.CLOSE_OBJECT;
+    
+        APEX_JSON.WRITE('productid', l_product_id);
+        APEX_JSON.WRITE('unit', NVL(l_unit, 'x'));
+        APEX_JSON.CLOSE_OBJECT;
+    
+        l_clob := APEX_JSON.GET_CLOB_OUTPUT;
+        APEX_JSON.FREE_OUTPUT;
+    
+        RETURN l_clob;
+    EXCEPTION
+        WHEN NO_DATA_FOUND THEN
+            APEX_JSON.FREE_OUTPUT;
+            DBMS_LOB.CREATETEMPORARY(l_clob, TRUE);
+            l_errm := 'Produkt '||NVL(p_product_id,p_product_code)||' nicht gefunden!';
+            l_error := '{"error": true, "errmsg":"'||l_errm||'"}';
+            DBMS_LOB.WRITEAPPEND(l_clob, LENGTH(l_error), l_error);
+            return l_clob;
+        WHEN OTHERS THEN
+            APEX_JSON.FREE_OUTPUT;
+            DBMS_LOB.CREATETEMPORARY(l_clob, TRUE);
+            l_errm := SQLERRM;
+            l_error := '{"error": true, "errmsg":"'||l_errm||'"}';
+            DBMS_LOB.WRITEAPPEND(l_clob, LENGTH(l_error), l_error);
+            return l_clob;
+    END get_ticket_product;
     
     procedure save_place(
       p_place_id in varchar2,
@@ -198,7 +277,7 @@ as
             where id = p_place_id
                 and lockby = p_lockby;
         else
-            raise_application_error(-20000,'Keine Daten übermittelt!');
+            raise_application_error(-20000,'Keine Daten zum Speichern gesendet!');
         end if;
     end;
 

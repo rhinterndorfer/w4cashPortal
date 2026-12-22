@@ -16,6 +16,7 @@ as
   function get_ticket_product(
         p_place_id in varchar2,
         p_product_id in varchar2,
+        p_product_code in varchar2,
         p_amount number,
         p_lockby in varchar2
   )
